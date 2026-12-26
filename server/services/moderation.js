@@ -1,10 +1,13 @@
 const BANNED_TERMS = [
   // English
-  'idiot', 'stupid', 'bastard', 'bitch', 'fuck', 'fucking', 'shit', 'asshole', 'moron', 'slut', 'loser',
+  'idiot', 'idiots', 'stupid', 'bastard', 'bastards', 'bitch', 'bitches', 'fuck', 'fucking',
+  'shit', 'asshole', 'assholes', 'moron', 'morons', 'slut', 'sluts', 'loser', 'losers',
   // Hindi / Hinglish (romanized + Devanagari)
-  'chutiya', 'chutya', 'bc', 'mc', 'madarchod', 'bhenchod', 'bhosdike', 'gandu', 'harami', 'kamina',
-  'kutta', 'saala', 'sala', 'ullu', 'bekoof', 'bewakoof', 'bakwas', 'gadha', 'nalayak',
-  'चूतिया', 'मादरचोद', 'बहनचोद', 'भोसड़ीके', 'गांडू', 'हरामी', 'कमीना', 'कुत्ता', 'गधा',
+  'chutiya', 'chutiye', 'chutya', 'bc', 'mc', 'bsdk', 'madarchod', 'bhenchod', 'bhosdike',
+  'gandu', 'gandus', 'harami', 'haramis', 'kamina', 'kamine', 'kaminey',
+  'kutta', 'kutte', 'kutti', 'saala', 'saale', 'sala', 'ullu', 'bekoof', 'bewakoof',
+  'bakwas', 'gadha', 'gadhe', 'nalayak',
+  'चूतिया', 'चूतिये', 'मादरचोद', 'बहनचोद', 'भोसड़ीके', 'गांडू', 'हरामी', 'कमीना', 'कमीने', 'कुत्ता', 'कुत्ते', 'गधा', 'गधे',
 ];
 
 const LLM_TIMEOUT_MS = 1500;
@@ -21,23 +24,25 @@ export function escapeHtml(str) {
 function normalizeText(input) {
   return input
     .toLowerCase()
+    .replace(/([a-z])!([a-z])/g, '$1i$2')
     .replace(/[@4]/g, 'a')
     .replace(/[3]/g, 'e')
-    .replace(/[1!]/g, 'i')
+    .replace(/[1]/g, 'i')
     .replace(/[0]/g, 'o')
     .replace(/[$5]/g, 's')
-    .replace(/[._\-*]+/g, ' ')
+    .replace(/[!?.,_*+\-/:;"'()[\]{}]+/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
 }
 
 export function checkLocalModeration(text) {
   const normalized = normalizeText(text);
-  const words = normalized.split(' ');
+  const words = normalized ? normalized.split(' ') : [];
+  const wordSet = new Set(words);
+
+  // Match whole words only so benign words like "masala" or "Salah" are never flagged
   for (const term of BANNED_TERMS) {
-    if (term.length <= 2) {
-      if (words.includes(term)) return { flagged: true, reason: 'local-blocklist', term };
-    } else if (normalized.includes(term)) {
+    if (wordSet.has(term)) {
       return { flagged: true, reason: 'local-blocklist', term };
     }
   }

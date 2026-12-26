@@ -112,4 +112,36 @@ describe('M3 WebSocket hub & replay', () => {
       reconnected.ws.close();
     }
   });
+
+  it('sends updated LLM commentary to reconnecting fans after cache invalidation', async () => {
+    const onBall = (b) => hub.broadcast(b.matchId, b);
+    await generateNextBall('demo', {
+      delivery: { runsOffBat: 6, extraRuns: 0, extraType: null, isWicket: false },
+      onBall,
+    });
+
+    // Simulate LLM commentary update persisted to DB and broadcast on WS
+    const updatedText = 'Massive six launched cleanly over deep mid-wicket!';
+    await Ball.updateOne(
+      { matchId: 'demo', seq: 1 },
+      { $set: { commentary: updatedText, commentarySource: 'llm' } },
+    );
+    hub.broadcast('demo', {
+      type: 'commentary',
+      matchId: 'demo',
+      seq: 1,
+      commentary: updatedText,
+      source: 'llm',
+    });
+
+    const reconnected = await openClient(`ws://127.0.0.1:${port}/ws?matchId=demo&since=0`);
+    try {
+      await waitForCount(reconnected.messages, 1, 1000);
+      expect(reconnected.messages[0].seq).toBe(1);
+      expect(reconnected.messages[0].commentary).toBe(updatedText);
+      expect(reconnected.messages[0].commentarySource).toBe('llm');
+    } finally {
+      reconnected.ws.close();
+    }
+  });
 });

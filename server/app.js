@@ -39,7 +39,7 @@ export function createApp(options = {}) {
   });
 
   app.use('/api/auth', createAuthRouter(options.auth));
-  app.use('/api/matches', createMatchesRouter({ onBall: options.onBall }));
+  app.use('/api/matches', createMatchesRouter({ onBall: options.onBall, ballQueue: options.ballQueue }));
   app.use('/api/matches', createPredictionsRouter());
   app.use('/api/matches', createChatRouter({
     broadcast: options.broadcast,

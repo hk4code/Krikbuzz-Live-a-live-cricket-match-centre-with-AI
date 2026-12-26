@@ -32,7 +32,32 @@ export function serializeBall(doc) {
   };
 }
 
-export function createMatchesRouter({ onBall = null } = {}) {
+function validateDelivery(raw) {
+  if (raw === undefined) return { valid: true, value: null };
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return { valid: false, error: 'delivery must be an object' };
+  }
+  const runsOffBat = raw.runsOffBat ?? 0;
+  const extraRuns = raw.extraRuns ?? 0;
+  const extraType = raw.extraType ?? null;
+  const isWicket = raw.isWicket ?? false;
+
+  if (!Number.isInteger(runsOffBat) || runsOffBat < 0 || runsOffBat > 6) {
+    return { valid: false, error: 'delivery.runsOffBat must be an integer 0..6' };
+  }
+  if (!Number.isInteger(extraRuns) || extraRuns < 0 || extraRuns > 6) {
+    return { valid: false, error: 'delivery.extraRuns must be an integer 0..6' };
+  }
+  if (extraType !== null && extraType !== 'wide' && extraType !== 'no-ball') {
+    return { valid: false, error: 'delivery.extraType must be wide, no-ball, or null' };
+  }
+  if (typeof isWicket !== 'boolean') {
+    return { valid: false, error: 'delivery.isWicket must be a boolean' };
+  }
+  return { valid: true, value: { runsOffBat, extraRuns, extraType, isWicket } };
+}
+
+export function createMatchesRouter({ onBall = null, ballQueue = null } = {}) {
   const router = express.Router();
 
   router.get('/', async (_req, res, next) => {
@@ -98,14 +123,16 @@ export function createMatchesRouter({ onBall = null } = {}) {
         return res.status(400).json({ error: 'count must be an integer between 1 and 20' });
       }
 
-      const delivery = req.body?.delivery && typeof req.body.delivery === 'object'
-        ? req.body.delivery
-        : null;
+      const checked = validateDelivery(req.body?.delivery);
+      if (!checked.valid) {
+        return res.status(400).json({ error: checked.error });
+      }
+      const delivery = checked.value;
 
       const generated = [];
       let lastMatch = null;
       for (let i = 0; i < count; i += 1) {
-        const result = await generateNextBall(matchId, { delivery, onBall });
+        const result = await generateNextBall(matchId, { delivery, onBall, ballQueue });
         generated.push(result.ball);
         lastMatch = result.match;
       }

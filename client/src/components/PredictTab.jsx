@@ -2,6 +2,16 @@ import React, { useEffect, useState } from 'react';
 
 const BUCKETS = ['0-5', '6-10', '11+'];
 
+function isSelectionStillOpen(matchState, innings, over) {
+  if (!matchState) return true;
+  if (innings < matchState.innings) return false;
+  if (innings > matchState.innings) return true;
+  const currentOver = Math.floor((matchState.legalBalls || 0) / 6) + 1;
+  if (over < currentOver) return false;
+  if (over === currentOver && matchState.overStarted) return false;
+  return true;
+}
+
 export default function PredictTab({ matchId, matchState, token, leaderboard, onOpenAuth }) {
   const currentInnings = matchState?.innings || 1;
   const currentOver = Math.floor((matchState?.legalBalls || 0) / 6) + 1;
@@ -15,10 +25,13 @@ export default function PredictTab({ matchId, matchState, token, leaderboard, on
   const [isError, setIsError] = useState(false);
   const [myPredictions, setMyPredictions] = useState([]);
 
+  // Only advance the form if the user's selected (innings, over) has already started/passed
   useEffect(() => {
-    setInnings(currentInnings);
-    setOver(suggestedOver);
-  }, [currentInnings, suggestedOver]);
+    if (!isSelectionStillOpen(matchState, innings, over)) {
+      setInnings(currentInnings);
+      setOver(suggestedOver);
+    }
+  }, [matchState, innings, over, currentInnings, suggestedOver]);
 
   useEffect(() => {
     if (!token) {

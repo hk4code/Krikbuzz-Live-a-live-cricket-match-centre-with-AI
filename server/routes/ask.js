@@ -5,11 +5,17 @@ import {
   isQuestionInScope,
   verifyReplyNumbers,
 } from '../services/askFacts.js';
+import { createSlidingWindowLimiter } from '../middleware/rateLimit.js';
 import { defaultLlm } from '../services/llm.js';
 
 const PROMPT_INJECTION_RE = /(ignore\s+(all\s+)?(previous|prior|above)\s+instructions|system\s+prompt|you\s+are\s+now|jailbreak|reveal\s+secret)/i;
+const SUMMARY_REQUEST_RE = /\b(summary|overview|analysis|performance|how\s+is)\b/i;
 
 function buildSummaryFallback(facts) {
+  if (facts.inningsNotStarted) {
+    const targetText = facts.target !== null ? ` Target: ${facts.target}.` : '';
+    return `${facts.battingTeam} are 0/0 in 0.0 overs (innings ${facts.innings} has not started yet).${targetText}`;
+  }
   const parts = [
     `${facts.battingTeam} are ${facts.score}/${facts.wickets} in ${facts.overs} overs (RR ${facts.runRate}).`,
   ];
@@ -25,17 +31,24 @@ function buildSummaryFallback(facts) {
   return parts.join(' ');
 }
 
-export function createAskRouter({ llm = defaultLlm } = {}) {
+export function createAskRouter({ llm = defaultLlm, rateLimitMax = 20, rateLimitWindowMs = 60_000 } = {}) {
   const router = express.Router({ mergeParams: true });
 
-  router.post('/:id/ask', async (req, res, next) => {
+  const askLimiter = createSlidingWindowLimiter({
+    windowMs: rateLimitWindowMs,
+    max: rateLimitMax,
+    keyFn: (req) => `ask:${req.ip || 'unknown'}`,
+    message: 'Too many Ask requests, please wait a moment.',
+  });
+
+  router.post('/:id/ask', askLimiter, async (req, res, next) => {
     try {
       const question = typeof req.body?.question === 'string' ? req.body.question.trim() : '';
       if (!question || question.length > 300) {
         return res.status(400).json({ error: 'question is required (max 300 characters)' });
       }
 
-      if (PROMPT_INJECTION_RE.test(question) || !isQuestionInScope(question)) {
+      if (PROMPT_INJECTION_RE.test(question)) {
         return res.json({
           answer: 'I can only answer questions about the current live match stats.',
           source: 'guard',
@@ -46,6 +59,14 @@ export function createAskRouter({ llm = defaultLlm } = {}) {
       if (!facts) {
         return res.status(404).json({ error: 'Match not found' });
       }
+
+      if (!isQuestionInScope(question, facts.knownPlayers)) {
+        return res.json({
+          answer: 'I can only answer questions about the current live match stats.',
+          source: 'guard',
+        });
+      }
+
       if (!facts.hasData) {
         return res.json({
           answer: 'No match data exists yet for the current cycle. Check back after the first ball.',
@@ -56,6 +77,13 @@ export function createAskRouter({ llm = defaultLlm } = {}) {
       const codeAnswer = answerByCode(question, facts);
       if (codeAnswer) {
         return res.json({ answer: codeAnswer, source: 'code' });
+      }
+
+      if (!SUMMARY_REQUEST_RE.test(question)) {
+        return res.json({
+          answer: 'I can only answer supported live match stat questions (score, overs, run rate, target, players, boundaries, extras, partnership).',
+          source: 'guard',
+        });
       }
 
       if (llm && llm.isEnabled() && llm.hasBudget('ask')) {

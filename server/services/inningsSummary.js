@@ -86,7 +86,7 @@ export async function generateInningsSummary({ matchId, cycle, innings, llm = nu
   const doc = await InningsSummary.findOneAndUpdate(
     { matchId, cycle, innings },
     { $set: { ...stats, highlights, source } },
-    { upsert: true, new: true },
+    { upsert: true, returnDocument: 'after' },
   );
 
   const summary = {

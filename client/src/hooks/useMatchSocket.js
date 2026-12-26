@@ -57,6 +57,10 @@ export function useMatchSocket(matchId = 'demo') {
           if (m) {
             setMatchTitle(m.title);
             setMatchState(m.state);
+            // Start initial WS replay from the recent 60 balls displayed in the UI rather than seq=0
+            if (lastSeqRef.current === 0 && Number.isInteger(m.lastSeq) && m.lastSeq > 60) {
+              lastSeqRef.current = m.lastSeq - 60;
+            }
             const ts = saveCachedScorecard(m.title, m.state);
             if (ts) setLastUpdated(ts);
           }
@@ -147,8 +151,12 @@ export function useMatchSocket(matchId = 'demo') {
       return ws;
     }
 
-    bootstrap();
-    const socket = connect();
+    let socket = null;
+    bootstrap().finally(() => {
+      if (!unmountedRef.current) {
+        socket = connect();
+      }
+    });
 
     const handleOnline = () => {
       setIsOffline(false);

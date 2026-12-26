@@ -18,7 +18,7 @@ flowchart LR
   Client -- "WS /ws?matchId=demo&since=seq" --> WS
   Sim -- "persist Ball + Match" --> Mongo
   Sim -- "broadcast serialized JSON" --> WS
-  Sim -. "fire-and-forget (W/6 only)" .-> Gemini
+  Sim -. "40-ball queue batch JSON" .-> Gemini
   Express --> Mongo
   Express -. "ask / moderation (budgeted)" .-> Gemini
   WS -. "pub/sub + leader lock" .-> Redis
@@ -35,6 +35,7 @@ flowchart LR
 | `predictions` | `userId`, `matchId`, `cycle`, `innings`, `over`, `bucket`, `status`, `actualRuns`, `points` | Unique `{ userId: 1, matchId: 1, cycle: 1, innings: 1, over: 1 }` enforces one prediction per user per over even under concurrent double-submit races. |
 | `chatmessages` | `matchId`, `userId`, `userName`, `text` (HTML-escaped), `createdAt` | `{ matchId: 1, createdAt: -1 }` for fast recent-history loads. |
 | `inningssummaries` | `matchId`, `cycle`, `innings`, `totalRuns`, `wickets`, `overs`, `runRate`, `highlights[3]`, `source` | Unique `{ matchId: 1, cycle: 1, innings: 1 }`. |
+| `llmquotas` | `key` (`daily:YYYY-MM-DD`), `date`, `totalCount`, `commentaryCount` | Unique `{ key: 1 }`. Persists daily Gemini RPD and commentary caps across restarts. |
 
 ## Key Walkthrough Flows
 
@@ -56,7 +57,7 @@ flowchart LR
 
 - **6-hour TTL index on `demo` balls**: At 1 ball / 3 s, 6 hours = ~7,200 balls (~2–3 MB). Without TTL, an endless demo loop slowly exhausts Atlas M0's 512 MB limit and slows cold replay scans. Trade-off: clients disconnected longer than 6 hours cannot replay balls older than 6 hours and will resume from the oldest retained ball.
 - **Single-service deployment**: Eliminates CORS complexity and keeps hosting free on Render, at the cost of coupling HTTP API and WS memory/CPU inside one process.
-- **Selective LLM commentary**: Free-tier Gemini quotas are far below 28,800 balls/day. Deterministic commentary covers 100% of balls; LLM rewrites only wickets/sixes when viewers are connected and reserve budget allows.
+- **Pre-generated 40-ball queue with batch LLM commentary**: Free-tier Gemini quotas (500 RPD) cannot support 28,800 single-ball LLM calls/day. Pre-simulating up to 40 balls privately in memory (refilling at 20, stopping at innings boundaries, never persisted/exposed until released) lets 1 JSON LLM call annotate 40 balls in the background (capped at 300 commentary calls/day), with per-line number/player validation and template fallback so ticks never block.
 
 ## What Breaks First at 100,000 Fans
 

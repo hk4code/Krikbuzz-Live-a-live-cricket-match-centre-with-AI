@@ -1,25 +1,66 @@
+import mongoose from 'mongoose';
 import { GoogleGenAI } from '@google/genai';
 import { env } from '../config/env.js';
+import { LlmQuota } from '../models/LlmQuota.js';
 
 const MINUTE_MS = 60_000;
-const DAY_MS = 24 * 60 * 60_000;
+
+function utcToday() {
+  return new Date().toISOString().slice(0, 10);
+}
 
 export function createLlmClient({
   apiKey = env.geminiApiKey,
   model = env.geminiModel || 'gemini-3.5-flash-lite',
-  rpmLimit = env.llmRpmLimit || 10,
-  rpdLimit = env.llmRpdLimit || 200,
+  rpmLimit = env.llmRpmLimit || 12,
+  rpdLimit = env.llmRpdLimit || 450,
+  commentaryRpdLimit = env.llmCommentaryRpdLimit || 300,
   reserveRatio = 0.25,
+  persistQuota = false,
+  quotaKey = 'daily',
   generateFn = null,
 } = {}) {
   let sdkClient = null;
   let minuteHits = [];
-  let dayHits = [];
+  let currentDate = utcToday();
+  let dayCount = 0;
+  let commentaryDayCount = 0;
   let cooldownUntil = 0;
+  let loadedFromDb = false;
 
   function prune(now) {
     minuteHits = minuteHits.filter((ts) => ts > now - MINUTE_MS);
-    dayHits = dayHits.filter((ts) => ts > now - DAY_MS);
+    const today = utcToday();
+    if (today !== currentDate) {
+      currentDate = today;
+      dayCount = 0;
+      commentaryDayCount = 0;
+    }
+  }
+
+  async function loadQuota() {
+    if (!persistQuota || mongoose.connection.readyState !== 1) return;
+    const today = utcToday();
+    const doc = await LlmQuota.findOne({ key: `${quotaKey}:${today}` }).lean();
+    currentDate = today;
+    dayCount = doc?.totalCount || 0;
+    commentaryDayCount = doc?.commentaryCount || 0;
+    loadedFromDb = true;
+  }
+
+  async function incrementPersistedQuota(purpose) {
+    if (!persistQuota || mongoose.connection.readyState !== 1) return;
+    const today = utcToday();
+    const incCommentary = purpose === 'commentary' ? 1 : 0;
+
+    await LlmQuota.updateOne(
+      { key: `${quotaKey}:${today}` },
+      {
+        $setOnInsert: { date: today },
+        $inc: { totalCount: 1, commentaryCount: incCommentary },
+      },
+      { upsert: true },
+    );
   }
 
   function hasBudget(purpose = 'ask') {
@@ -28,12 +69,13 @@ export function createLlmClient({
     prune(now);
 
     if (minuteHits.length >= rpmLimit) return false;
-    if (dayHits.length >= rpdLimit) return false;
+    if (dayCount >= rpdLimit) return false;
 
-    // Reserve daily quota so ask and moderation stay available during busy matches
+    // Reserve daily quota for ask/moderation and cap commentary at 300 requests/day
     if (purpose === 'commentary') {
+      if (commentaryDayCount >= commentaryRpdLimit) return false;
       const reserved = Math.max(1, Math.floor(rpdLimit * reserveRatio));
-      if (rpdLimit - dayHits.length <= reserved) return false;
+      if (rpdLimit - dayCount <= reserved) return false;
     }
 
     return true;
@@ -61,11 +103,18 @@ export function createLlmClient({
 
   async function generateText({ prompt, systemInstruction = '', purpose = 'ask', timeoutMs = 4000 }) {
     if (!isEnabled()) return null;
+    if (persistQuota && !loadedFromDb) {
+      await loadQuota().catch(() => {});
+    }
     if (!hasBudget(purpose)) return null;
 
     const now = Date.now();
     minuteHits.push(now);
-    dayHits.push(now);
+    dayCount += 1;
+    if (purpose === 'commentary') {
+      commentaryDayCount += 1;
+    }
+    incrementPersistedQuota(purpose).catch(() => {});
 
     try {
       if (typeof generateFn === 'function') {
@@ -100,6 +149,7 @@ export function createLlmClient({
   return {
     isEnabled,
     hasBudget,
+    loadQuota,
     generateText,
     getStats() {
       prune(Date.now());
@@ -108,11 +158,13 @@ export function createLlmClient({
         model,
         minuteUsed: minuteHits.length,
         rpmLimit,
-        dayUsed: dayHits.length,
+        dayUsed: dayCount,
         rpdLimit,
+        commentaryDayUsed: commentaryDayCount,
+        commentaryRpdLimit,
       };
     },
   };
 }
 
-export const defaultLlm = createLlmClient();
+export const defaultLlm = createLlmClient({ persistQuota: true });

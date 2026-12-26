@@ -4,10 +4,32 @@ import { serializeBall } from '../routes/matches.js';
 
 const HEARTBEAT_INTERVAL_MS = 30_000;
 const MAX_BUFFERED_BYTES = 256 * 1024;
+const MAX_ENCODED_CACHE = 7500;
 
 export function createWsHub(server, { heartbeatMs = HEARTBEAT_INTERVAL_MS } = {}) {
   const wss = new WebSocketServer({ server, path: '/ws' });
   const rooms = new Map(); // matchId -> Set<WebSocket>
+  // Cache serialized ball JSON once per (matchId, seq) so large replay fan-outs avoid repeated JSON.stringify
+  const encodedBallCache = new Map();
+
+  function cacheEncodedBall(matchId, seq, encoded) {
+    const key = `${matchId}:${seq}`;
+    encodedBallCache.set(key, encoded);
+    if (encodedBallCache.size > MAX_ENCODED_CACHE) {
+      const oldestKey = encodedBallCache.keys().next().value;
+      encodedBallCache.delete(oldestKey);
+    }
+  }
+
+  function getEncodedBall(doc) {
+    const key = `${doc.matchId}:${doc.seq}`;
+    let encoded = encodedBallCache.get(key);
+    if (!encoded) {
+      encoded = JSON.stringify(serializeBall(doc));
+      cacheEncodedBall(doc.matchId, doc.seq, encoded);
+    }
+    return encoded;
+  }
 
   function getRoom(matchId) {
     let set = rooms.get(matchId);
@@ -37,10 +59,18 @@ export function createWsHub(server, { heartbeatMs = HEARTBEAT_INTERVAL_MS } = {}
 
   // Serialize once per broadcast rather than once per connected client
   function broadcast(matchId, payload) {
+    if (payload?.type === 'commentary' && Number.isInteger(payload.seq)) {
+      // Invalidate cached ball JSON even if no clients are currently connected
+      encodedBallCache.delete(`${matchId}:${payload.seq}`);
+    }
+
     const room = rooms.get(matchId);
     if (!room || room.size === 0) return 0;
 
     const encoded = typeof payload === 'string' ? payload : JSON.stringify(payload);
+    if (payload?.type === 'ball' && Number.isInteger(payload.seq)) {
+      cacheEncodedBall(matchId, payload.seq, encoded);
+    }
     let sent = 0;
 
     for (const ws of room) {
@@ -72,10 +102,9 @@ export function createWsHub(server, { heartbeatMs = HEARTBEAT_INTERVAL_MS } = {}
       .lean();
 
     for (const doc of docs) {
-      const msg = serializeBall(doc);
-      if (msg.seq > ws._lastSentSeq) {
-        sendSafe(ws, JSON.stringify(msg));
-        ws._lastSentSeq = msg.seq;
+      if (doc.seq > ws._lastSentSeq) {
+        sendSafe(ws, getEncodedBall(doc));
+        ws._lastSentSeq = doc.seq;
       }
     }
 
