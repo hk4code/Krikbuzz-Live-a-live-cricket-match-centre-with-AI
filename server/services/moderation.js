@@ -1,13 +1,14 @@
 const BANNED_TERMS = [
   // English
-  'idiot', 'idiots', 'stupid', 'bastard', 'bastards', 'bitch', 'bitches', 'fuck', 'fucking',
-  'shit', 'asshole', 'assholes', 'moron', 'morons', 'slut', 'sluts', 'loser', 'losers',
+  'idiot', 'idiots', 'stupid', 'bastard', 'bastards', 'bitch', 'bitches', 'bitching', 'bitchy',
+  'fuck', 'fucking', 'fucker', 'fuckers', 'fucked', 'shit', 'shitty', 'asshole', 'assholes',
+  'moron', 'morons', 'slut', 'sluts', 'loser', 'losers',
   // Hindi / Hinglish (romanized + Devanagari)
-  'chutiya', 'chutiye', 'chutya', 'bc', 'mc', 'bsdk', 'madarchod', 'bhenchod', 'bhosdike',
+  'chutiya', 'chutiye', 'chutya', 'chutiyapa', 'bc', 'mc', 'bsdk', 'madarchod', 'bhenchod', 'bhosdike',
   'gandu', 'gandus', 'harami', 'haramis', 'kamina', 'kamine', 'kaminey',
   'kutta', 'kutte', 'kutti', 'saala', 'saale', 'sala', 'ullu', 'bekoof', 'bewakoof',
   'bakwas', 'gadha', 'gadhe', 'nalayak',
-  'चूतिया', 'चूतिये', 'मादरचोद', 'बहनचोद', 'भोसड़ीके', 'गांडू', 'हरामी', 'कमीना', 'कमीने', 'कुत्ता', 'कुत्ते', 'गधा', 'गधे',
+  'चूतिया', 'चूतिये', 'चूतियापा', 'मादरचोद', 'बहनचोद', 'भोसड़ीके', 'गांडू', 'हरामी', 'कमीना', 'कमीने', 'कुत्ता', 'कुत्ते', 'गधा', 'गधे',
 ];
 
 const LLM_TIMEOUT_MS = 1500;

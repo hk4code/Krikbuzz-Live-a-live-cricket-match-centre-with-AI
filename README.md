@@ -101,7 +101,7 @@ BASE_URL=https://<your-render-service>.onrender.com npm run test:verify
 
 ## AI Usage Log
 
-- **Development assistance:** Developed with Antigravity (AI coding assistant) , running supervised automated verification after every step.
+- **Development assistance:** Built step by step with Antigravity (AI coding assistant) against `SPEC.md`, running automated verification after every step.
 - **Runtime AI (`@google/genai`, isolated in `server/services/llm.js`):**
   - Default model: `gemini-3.5-flash-lite` with timeout, RPM/RPD budgets persisted in MongoDB (`LlmQuota`), 25% reserve quota for `ask`/`moderation`, `300` RPD cap on commentary, and `429` cooldown.
   - **Commentary:** Private in-memory 40-ball lookahead queue (refilled in background at 20, discarded on restart/admin simulate/innings change) requests 1 batch JSON LLM call (20 s timeout) only when viewers are connected; each line is validated for numbers and player names with deterministic template fallback per ball, never blocking ticks.

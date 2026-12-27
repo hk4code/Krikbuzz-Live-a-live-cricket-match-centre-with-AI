@@ -6,7 +6,7 @@ import { Ball } from '../server/models/Ball.js';
 import { LlmQuota } from '../server/models/LlmQuota.js';
 import { ensureDemoMatch, generateNextBall } from '../server/services/simulator.js';
 import { createBallQueue } from '../server/services/ballQueue.js';
-import { createLlmClient } from '../server/services/llm.js';
+import { createLlmClient, pacificToday } from '../server/services/llm.js';
 import { startTestDB, stopTestDB } from './helpers.js';
 
 describe('M6a Private 20-ball queue & batch AI commentary', () => {
@@ -208,5 +208,82 @@ describe('M6a Private 20-ball queue & batch AI commentary', () => {
     expect(llmAfterRestart.getStats().dayUsed).toBe(2);
     expect(llmAfterRestart.hasBudget('commentary')).toBe(false);
     expect(llmAfterRestart.hasBudget('ask')).toBe(true);
+  });
+
+  it('transitions cleanly across innings without refilling stale state and uses new head after mismatch', async () => {
+    let llmCalls = 0;
+    const fakeLlm = createLlmClient({
+      rpmLimit: 20,
+      rpdLimit: 100,
+      commentaryRpdLimit: 50,
+      generateFn: async ({ prompt }) => {
+        llmCalls += 1;
+        const count = JSON.parse(prompt.split('\n').pop()).length;
+        return JSON.stringify({ lines: Array.from({ length: count }, (_, i) => `Line ${i + 1}`) });
+      },
+    });
+
+    const ballQueue = createBallQueue({
+      llm: fakeLlm,
+      getViewerCount: () => 1,
+      rng: () => 0.1, // wicket -> 10 balls per innings
+      targetSize: 20,
+      refillAt: 10,
+    });
+
+    const match = await ensureDemoMatch();
+    ballQueue.ensureRefill(match);
+    expect(ballQueue.size('demo')).toBe(10);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(llmCalls).toBe(1);
+
+    // Release all 10 balls of innings 1 -> queue becomes empty and must NOT refill with stale innings 1 state
+    for (let i = 0; i < 10; i += 1) {
+      const r = await generateNextBall('demo', { ballQueue });
+      expect(r.ball.innings).toBe(1);
+    }
+    expect(ballQueue.size('demo')).toBe(0);
+    expect(llmCalls).toBe(1);
+
+    // First ball of innings 2 refills using the updated innings 2 state (1 more LLM call)
+    const inn2First = await generateNextBall('demo', { ballQueue });
+    expect(inn2First.ball.innings).toBe(2);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(llmCalls).toBe(2);
+
+    // Force a state mismatch directly in DB (keep target high so innings 2 continues); next takeNext must discard, refill, and use the new head cleanly
+    await Match.updateOne({ matchId: 'demo' }, { $set: { 'state.runs': 55, 'state.target': 200 } });
+    const afterMismatch = await generateNextBall('demo', { ballQueue });
+    expect(afterMismatch.ball.scoreAfter).toBe(55);
+    const following = await generateNextBall('demo', { ballQueue });
+    expect(following.ball.scoreAfter).toBe(55);
+    // Only 1 extra LLM call for the mismatch refill (no cascading mismatch)
+    await new Promise((r) => setTimeout(r, 20));
+    expect(llmCalls).toBe(3);
+  });
+
+  it('tracks daily quota by America/Los_Angeles date instead of UTC/IST', async () => {
+    // 2026-12-27T07:59:59Z is 2026-12-26 23:59:59 PST (before PT midnight)
+    const beforePtMidnight = Date.parse('2026-12-27T07:59:59Z');
+    // 2026-12-27T08:00:01Z is 2026-12-27 00:00:01 PST (after PT midnight)
+    const afterPtMidnight = Date.parse('2026-12-27T08:00:01Z');
+
+    expect(pacificToday(beforePtMidnight)).toBe('2026-12-26');
+    expect(pacificToday(afterPtMidnight)).toBe('2026-12-27');
+
+    let fakeNow = beforePtMidnight;
+    const llm = createLlmClient({
+      rpmLimit: 10,
+      rpdLimit: 2,
+      nowFn: () => fakeNow,
+      generateFn: async () => 'ok',
+    });
+
+    expect(await llm.generateText({ prompt: '1', purpose: 'ask' })).toBe('ok');
+    expect(await llm.generateText({ prompt: '2', purpose: 'ask' })).toBe('ok');
+    expect(llm.hasBudget('ask')).toBe(false);
+
+    fakeNow = afterPtMidnight;
+    expect(llm.hasBudget('ask')).toBe(true);
   });
 });

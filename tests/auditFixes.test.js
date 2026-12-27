@@ -290,9 +290,12 @@ describe('Audit findings regression tests', () => {
     expect(checkLocalModeration('Salah is a great player').flagged).toBe(false);
     expect(checkLocalModeration('Classy shot by Kohli').flagged).toBe(false);
 
-    // English variants (including plurals)
+    // English variants (including plurals and inflections)
     expect(checkLocalModeration('You are an IDIOT!').flagged).toBe(true);
     expect(checkLocalModeration('You are all idiots').flagged).toBe(true);
+    expect(checkLocalModeration('what a fucker').flagged).toBe(true);
+    expect(checkLocalModeration('shitty umpiring').flagged).toBe(true);
+    expect(checkLocalModeration('stop bitching').flagged).toBe(true);
     expect(checkLocalModeration('what sh1t bowling').flagged).toBe(true);
     expect(checkLocalModeration('total @sshole').flagged).toBe(true);
 
@@ -307,6 +310,7 @@ describe('Audit findings regression tests', () => {
     expect(checkLocalModeration('saala!').flagged).toBe(true);
     expect(checkLocalModeration('saale log').flagged).toBe(true);
     expect(checkLocalModeration('kaminey').flagged).toBe(true);
+    expect(checkLocalModeration('kya chutiyapa hai').flagged).toBe(true);
     expect(checkLocalModeration('chut1ya').flagged).toBe(true);
     expect(checkLocalModeration('g@ndu').flagged).toBe(true);
   });

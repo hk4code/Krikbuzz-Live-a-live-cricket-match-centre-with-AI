@@ -5,8 +5,16 @@ import { LlmQuota } from '../models/LlmQuota.js';
 
 const MINUTE_MS = 60_000;
 
-function utcToday() {
-  return new Date().toISOString().slice(0, 10);
+const PT_DATE_FORMAT = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'America/Los_Angeles',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+});
+
+// Gemini API RPD quotas officially reset at midnight Pacific time (America/Los_Angeles)
+export function pacificToday(now = Date.now()) {
+  return PT_DATE_FORMAT.format(new Date(now));
 }
 
 export function createLlmClient({
@@ -18,11 +26,12 @@ export function createLlmClient({
   reserveRatio = 0.25,
   persistQuota = false,
   quotaKey = 'daily',
+  nowFn = Date.now,
   generateFn = null,
 } = {}) {
   let sdkClient = null;
   let minuteHits = [];
-  let currentDate = utcToday();
+  let currentDate = pacificToday(nowFn());
   let dayCount = 0;
   let commentaryDayCount = 0;
   let cooldownUntil = 0;
@@ -30,7 +39,7 @@ export function createLlmClient({
 
   function prune(now) {
     minuteHits = minuteHits.filter((ts) => ts > now - MINUTE_MS);
-    const today = utcToday();
+    const today = pacificToday(now);
     if (today !== currentDate) {
       currentDate = today;
       dayCount = 0;
@@ -40,7 +49,7 @@ export function createLlmClient({
 
   async function loadQuota() {
     if (!persistQuota || mongoose.connection.readyState !== 1) return;
-    const today = utcToday();
+    const today = pacificToday(nowFn());
     const doc = await LlmQuota.findOne({ key: `${quotaKey}:${today}` }).lean();
     currentDate = today;
     dayCount = doc?.totalCount || 0;
@@ -50,7 +59,7 @@ export function createLlmClient({
 
   async function incrementPersistedQuota(purpose) {
     if (!persistQuota || mongoose.connection.readyState !== 1) return;
-    const today = utcToday();
+    const today = pacificToday(nowFn());
     const incCommentary = purpose === 'commentary' ? 1 : 0;
 
     await LlmQuota.updateOne(
@@ -64,7 +73,7 @@ export function createLlmClient({
   }
 
   function hasBudget(purpose = 'ask') {
-    const now = Date.now();
+    const now = nowFn();
     if (now < cooldownUntil) return false;
     prune(now);
 
@@ -108,7 +117,7 @@ export function createLlmClient({
     }
     if (!hasBudget(purpose)) return null;
 
-    const now = Date.now();
+    const now = nowFn();
     minuteHits.push(now);
     dayCount += 1;
     if (purpose === 'commentary') {
@@ -140,7 +149,7 @@ export function createLlmClient({
     } catch (err) {
       const status = err?.status || err?.code;
       if (status === 429 || String(err?.message || '').includes('429')) {
-        cooldownUntil = Date.now() + MINUTE_MS;
+        cooldownUntil = nowFn() + MINUTE_MS;
       }
       return null;
     }
@@ -152,7 +161,7 @@ export function createLlmClient({
     loadQuota,
     generateText,
     getStats() {
-      prune(Date.now());
+      prune(nowFn());
       return {
         enabled: isEnabled(),
         model,

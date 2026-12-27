@@ -128,17 +128,18 @@ export function createBallQueue({
       ensureRefill(match);
     }
 
-    const head = entry.items[0];
+    let head = entry.items[0];
     if (!head) return null;
 
     if (!statesMatch(head, match.state)) {
       discard(match.matchId);
       ensureRefill(match);
-      return null;
+      head = entry.items[0];
+      if (!head) return null;
     }
 
     entry.items.shift();
-    if (entry.items.length <= refillAt) {
+    if (entry.items.length > 0 && entry.items.length <= refillAt) {
       ensureRefill(match);
     }
     return head;
